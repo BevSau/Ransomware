@@ -1,14 +1,29 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { 
+  collection, 
+  getDocs, 
+  addDoc, 
+  updateDoc, 
+  doc,
+  deleteDoc,
+  Timestamp,
+  query,
+  where,
+  onSnapshot
+} from "firebase/firestore";
+import { db } from "../../config/Config";
+// import { format } from "date-fns";
 
 // Define the User type
 interface User {
-  id: number;
+  id: string;
   fullName: string;
   email: string;
   phone: string;
-  role: "admin" | "manager" | "analyst" | "viewer";
+  role: "admin" | "manager" | "analyst" | "viewer" | "owner";
   status: "active" | "inactive" | "pending";
-  lastActive: string;
+  lastActive: Timestamp | null;
+  createdAt: Timestamp;
 }
 
 export default function UserManagement() {
@@ -16,114 +31,86 @@ export default function UserManagement() {
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [showAddUserForm, setShowAddUserForm] = useState(false);
+  const [users, setUsers] = useState<User[]>([]);
+  const [loading, setLoading] = useState(true);
   const usersPerPage = 6;
 
   // Form state
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [role, setRole] = useState<"admin" | "manager" | "analyst" | "viewer">(
+  const [role, setRole] = useState<"admin" | "manager" | "analyst" | "viewer" | "owner">(
     "manager"
   );
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
 
-  // Sample user data
-  const users: User[] = [
-    {
-      id: 1,
-      fullName: "John Doe",
-      email: "john.doe@company.com",
-      phone: "(123) 456-7890",
-      role: "owner",
-      status: "active",
-      lastActive: "2 hours ago",
-    },
-    {
-      id: 2,
-      fullName: "Sarah Anderson",
-      email: "s.anderson@company.com",
-      phone: "(234) 567-8901",
-      role: "owner",
-      status: "active",
-      lastActive: "Today, 10:30 AM",
-    },
-    {
-      id: 3,
-      fullName: "Mike Johnson",
-      email: "mike.j@company.com",
-      phone: "(345) 678-9012",
-      role: "analyst",
-      status: "active",
-      lastActive: "Yesterday, 4:15 PM",
-    },
-    {
-      id: 4,
-      fullName: "Emma Clark",
-      email: "e.clark@company.com",
-      phone: "(456) 789-0123",
-      role: "owner",
-      status: "active",
-      lastActive: "Today, 8:45 AM",
-    },
-    {
-      id: 5,
-      fullName: "David Roberts",
-      email: "d.roberts@company.com",
-      phone: "(567) 890-1234",
-      role: "owner",
-      status: "inactive",
-      lastActive: "3 days ago",
-    },
-    {
-      id: 6,
-      fullName: "Lisa Parker",
-      email: "l.parker@company.com",
-      phone: "(678) 901-2345",
-      role: "analyst",
-      status: "active",
-      lastActive: "Today, 11:20 AM",
-    },
-    {
-      id: 7,
-      fullName: "Robert Garcia",
-      email: "r.garcia@company.com",
-      phone: "(789) 012-3456",
-      role: "viewer",
-      status: "pending",
-      lastActive: "Never",
-    },
-    {
-      id: 8,
-      fullName: "Jennifer Wilson",
-      email: "j.wilson@company.com",
-      phone: "(890) 123-4567",
-      role: "analyst",
-      status: "active",
-      lastActive: "Today, 9:15 AM",
-    },
-    {
-      id: 9,
-      fullName: "Thomas Moore",
-      email: "t.moore@company.com",
-      phone: "(901) 234-5678",
-      role: "manager",
-      status: "inactive",
-      lastActive: "1 week ago",
-    },
-  ];
+  // Fetch users from Firestore
+  useEffect(() => {
+    setLoading(true);
+    const usersRef = collection(db, "users");
+    
+    // Create query based on filters
+    let q = query(usersRef);
+    
+    // Apply status filter if not "all"
+    if (selectedStatus !== "all") {
+      q = query(usersRef, where("status", "==", selectedStatus));
+    }
+    
+    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+      const usersData: User[] = [];
+      querySnapshot.forEach((doc) => {
+        const data = doc.data();
+        usersData.push({
+          id: doc.id,
+          fullName: data.fullName,
+          email: data.email,
+          phone: data.phone,
+          role: data.role,
+          status: data.status,
+          lastActive: data.lastActive,
+          createdAt: data.createdAt
+        });
+      });
+      
+      // Sort by creation date (newest first)
+      usersData.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+      setUsers(usersData);
+      setLoading(false);
+    });
 
-  // Filter users based on search and status
+    return () => unsubscribe();
+  }, [selectedStatus]);
+
+  // Format last active timestamp
+  const formatLastActive = (timestamp: Timestamp | null) => {
+    if (!timestamp) return "Never";
+    
+    const now = new Date();
+    const date = timestamp.toDate();
+    const diffMs = now.getTime() - date.getTime();
+    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+    const diffDays = Math.floor(diffHours / 24);
+
+    if (diffHours < 24) {
+      if (diffHours < 1) {
+        const diffMinutes = Math.floor(diffMs / (1000 * 60));
+        return diffMinutes === 0 ? "Just now" : `${diffMinutes} minutes ago`;
+      }
+      return `${diffHours} hours ago`;
+    } else if (diffDays === 1) {
+      return "Yesterday";
+    } else {
+      return `${diffDays} days ago`;
+    }
+  };
+
+  // Filter users based on search
   const filteredUsers = users.filter((user) => {
-    const matchesSearch =
+    return (
       user.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.phone.toLowerCase().includes(searchTerm.toLowerCase());
-
-    const matchesStatus =
-      selectedStatus === "all" || user.status === selectedStatus;
-
-    return matchesSearch && matchesStatus;
+      user.phone.toLowerCase().includes(searchTerm.toLowerCase())
+    );
   });
 
   // Pagination
@@ -143,6 +130,8 @@ export default function UserManagement() {
         return "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200";
       case "viewer":
         return "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300";
+      case "owner":
+        return "bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200";
       default:
         return "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300";
     }
@@ -218,41 +207,54 @@ export default function UserManagement() {
     }
   };
 
-  // Toggle user status
-  const toggleUserStatus = (userId: number) => {
-    const user = users.find((u) => u.id === userId);
-    if (user) {
-      if (user.status === "active") {
-        user.status = "inactive";
-      } else {
-        user.status = "active";
-      }
+  // Toggle user status in Firestore
+  const toggleUserStatus = async (userId: string, currentStatus: string) => {
+    const newStatus = currentStatus === "active" ? "inactive" : "active";
+    
+    try {
+      await updateDoc(doc(db, "users", userId), {
+        status: newStatus
+      });
+    } catch (error) {
+      console.error("Error updating user status:", error);
     }
   };
 
-  // Add a new user
-  const addNewUser = (e: React.FormEvent) => {
+  // Add a new user to Firestore
+  const addNewUser = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const newUser: User = {
-      id: users.length + 1,
-      fullName,
-      email,
-      phone,
-      role,
-      status: "active",
-      lastActive: "Just now",
-    };
+    try {
+      await addDoc(collection(db, "users"), {
+        fullName,
+        email,
+        phone,
+        role,
+        status: "active",
+        lastActive: Timestamp.now(),
+        createdAt: Timestamp.now()
+      });
 
-    users.unshift(newUser);
+      // Reset form
+      setFullName("");
+      setEmail("");
+      setPhone("");
+      setRole("manager");
+      setShowAddUserForm(false);
+    } catch (error) {
+      console.error("Error adding user:", error);
+    }
+  };
 
-    // Reset form
-    setFullName("");
-    setEmail("");
-    setPhone("");
-    setRole("manager");
-    setPassword("");
-    setShowAddUserForm(false);
+  // Delete user from Firestore
+  const deleteUser = async (userId: string) => {
+    if (confirm("Are you sure you want to delete this user?")) {
+      try {
+        await deleteDoc(doc(db, "users", userId));
+      } catch (error) {
+        console.error("Error deleting user:", error);
+      }
+    }
   };
 
   return (
@@ -490,70 +492,13 @@ export default function UserManagement() {
                   value={role}
                   onChange={(e) => setRole(e.target.value as any)}
                 >
-                  <option value="Owner">Owner</option>
-                  <option value="Analyst">Analyst</option>
+                  <option value="admin">Admin</option>
+                  <option value="manager">Manager</option>
+                  <option value="analyst">Analyst</option>
+                  <option value="viewer">Viewer</option>
+                  <option value="owner">Owner</option>
                 </select>
               </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-                <button
-                  type="button"
-                  className="absolute right-3 top-2.5 text-gray-500 dark:text-gray-400"
-                  onClick={() => setShowPassword(!showPassword)}
-                >
-                  {showPassword ? (
-                    <svg
-                      className="w-5 h-5"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"
-                      />
-                    </svg>
-                  ) : (
-                    <svg
-                      className="w-5 h-5"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                      />
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                      />
-                    </svg>
-                  )}
-                </button>
-              </div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                Minimum 8 characters with letters and numbers
-              </p>
             </div>
 
             <div className="flex items-center pt-2">
@@ -575,12 +520,6 @@ export default function UserManagement() {
                   />
                 </svg>
                 Create User
-              </button>
-              <button
-                type="button"
-                className="ml-4 text-gray-600 dark:text-gray-300 hover:text-gray-800 dark:hover:text-gray-100"
-              >
-                Send Invite Instead
               </button>
             </div>
           </form>
@@ -646,23 +585,6 @@ export default function UserManagement() {
               </svg>
               Add User
             </button>
-
-            <button className="flex items-center text-sm bg-gray-100 hover:bg-gray-200 text-gray-800 dark:bg-gray-700 dark:hover:bg-gray-600 dark:text-gray-200 py-1.5 px-4 rounded-lg">
-              <svg
-                className="w-4 h-4 mr-1"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-                />
-              </svg>
-              Export
-            </button>
           </div>
         </div>
       </div>
@@ -691,94 +613,107 @@ export default function UserManagement() {
               </tr>
             </thead>
             <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-              {currentUsers.map((user) => (
-                <tr
-                  key={user.id}
-                  className="hover:bg-gray-50 dark:hover:bg-gray-700"
-                >
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center">
-                      <div className="flex-shrink-0 h-10 w-10">
-                        <div className="bg-blue-500 text-white rounded-full h-10 w-10 flex items-center justify-center">
-                          <span className="font-semibold">
-                            {user.fullName
-                              .split(" ")
-                              .map((n) => n[0])
-                              .join("")}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="ml-4">
-                        <div className="text-sm font-medium text-gray-900 dark:text-white">
-                          {user.fullName}
-                        </div>
-                        <div className="text-sm text-gray-500 dark:text-gray-400">
-                          {user.email}
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <span
-                      className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getRoleColor(user.role)}`}
-                    >
-                      {user.role.charAt(0).toUpperCase() + user.role.slice(1)}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center">
-                      <span
-                        className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(user.status)}`}
-                      >
-                        {getStatusIcon(user.status)}
-                        {user.status.charAt(0).toUpperCase() +
-                          user.status.slice(1)}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                    {user.lastActive}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm">
-                    <div className="flex items-center space-x-2">
-                      <button
-                        onClick={() => toggleUserStatus(user.id)}
-                        className={`px-3 py-1 rounded-md text-xs ${
-                          user.status === "active"
-                            ? "bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-800/50"
-                            : "bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-300 dark:hover:bg-green-800/50"
-                        }`}
-                      >
-                        {user.status === "active" ? "Deactivate" : "Activate"}
-                      </button>
-                      <button className="px-3 py-1 rounded-md bg-blue-100 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-800/50 text-xs">
-                        Edit Role
-                      </button>
-                      <button className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300">
-                        <svg
-                          className="w-5 h-5"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                          />
-                        </svg>
-                      </button>
+              {loading ? (
+                <tr>
+                  <td colSpan={5} className="px-6 py-4 text-center">
+                    <div className="flex justify-center items-center">
+                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
                     </div>
                   </td>
                 </tr>
-              ))}
+              ) : currentUsers.length > 0 ? (
+                currentUsers.map((user) => (
+                  <tr
+                    key={user.id}
+                    className="hover:bg-gray-50 dark:hover:bg-gray-700"
+                  >
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <div className="flex items-center">
+                        <div className="flex-shrink-0 h-10 w-10">
+                          <div className="bg-blue-500 text-white rounded-full h-10 w-10 flex items-center justify-center">
+                            <span className="font-semibold">
+                              {user.fullName
+                                .split(" ")
+                                .map((n) => n[0])
+                                .join("")}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="ml-4">
+                          <div className="text-sm font-medium text-gray-900 dark:text-white">
+                            {user.fullName}
+                          </div>
+                          <div className="text-sm text-gray-500 dark:text-gray-400">
+                            {user.email}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <span
+                        className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getRoleColor(user.role)}`}
+                      >
+                        {user.role.charAt(0).toUpperCase() + user.role.slice(1)}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <div className="flex items-center">
+                        <span
+                          className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(user.status)}`}
+                        >
+                          {getStatusIcon(user.status)}
+                          {user.status.charAt(0).toUpperCase() +
+                            user.status.slice(1)}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                      {formatLastActive(user.lastActive)}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm">
+                      <div className="flex items-center space-x-2">
+                        <button
+                          onClick={() => toggleUserStatus(user.id, user.status)}
+                          className={`px-3 py-1 rounded-md text-xs ${
+                            user.status === "active"
+                              ? "bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-800/50"
+                              : "bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-300 dark:hover:bg-green-800/50"
+                          }`}
+                        >
+                          {user.status === "active" ? "Deactivate" : "Activate"}
+                        </button>
+                        <button className="px-3 py-1 rounded-md bg-blue-100 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-800/50 text-xs">
+                          Edit Role
+                        </button>
+                        <button 
+                          onClick={() => deleteUser(user.id)}
+                          className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                        >
+                          <svg
+                            className="w-5 h-5"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2}
+                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              ) : null}
             </tbody>
           </table>
         </div>
 
         {/* Pagination */}
-        {filteredUsers.length > 0 && (
+        {!loading && filteredUsers.length > 0 && (
           <div className="bg-white dark:bg-gray-800 px-6 py-4 border-t border-gray-200 dark:border-gray-700">
             <div className="flex flex-col md:flex-row items-center justify-between space-y-4 md:space-y-0">
               <div className="text-sm text-gray-700 dark:text-gray-300">
@@ -841,7 +776,7 @@ export default function UserManagement() {
         )}
 
         {/* Empty state */}
-        {filteredUsers.length === 0 && (
+        {!loading && filteredUsers.length === 0 && (
           <div className="py-12 text-center">
             <svg
               className="mx-auto h-16 w-16 text-gray-400"
@@ -899,10 +834,37 @@ export default function UserManagement() {
                   <li className="flex justify-between">
                     <div className="flex items-center">
                       <div className="h-3 w-3 bg-purple-500 rounded-full mr-2"></div>
+                      <span>Admin</span>
+                    </div>
+                    <span className="font-medium">
+                      {users.filter((u) => u.role === "admin").length}
+                    </span>
+                  </li>
+                  <li className="flex justify-between">
+                    <div className="flex items-center">
+                      <div className="h-3 w-3 bg-amber-500 rounded-full mr-2"></div>
+                      <span>Manager</span>
+                    </div>
+                    <span className="font-medium">
+                      {users.filter((u) => u.role === "manager").length}
+                    </span>
+                  </li>
+                  <li className="flex justify-between">
+                    <div className="flex items-center">
+                      <div className="h-3 w-3 bg-green-500 rounded-full mr-2"></div>
                       <span>Analyst</span>
                     </div>
                     <span className="font-medium">
                       {users.filter((u) => u.role === "analyst").length}
+                    </span>
+                  </li>
+                  <li className="flex justify-between">
+                    <div className="flex items-center">
+                      <div className="h-3 w-3 bg-gray-500 rounded-full mr-2"></div>
+                      <span>Viewer</span>
+                    </div>
+                    <span className="font-medium">
+                      {users.filter((u) => u.role === "viewer").length}
                     </span>
                   </li>
                 </ul>
